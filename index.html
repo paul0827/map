@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智慧旅遊 - Google Maps 導航整合版</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+    
+    <style>
+        :root {
+            --primary-color: #4285F4;
+            --secondary-color: #fbbc05;
+            --success-color: #34A853;
+            --danger-color: #ea4335;
+            --google-btn-color: #4285F4;
+            --bg-color: #f8f9fa;
+        }
+
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: var(--bg-color); margin: 0; padding: 20px; color: #333; }
+
+        .container { max-width: 900px; margin: 0 auto; background-color: #fff; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); overflow: hidden; padding-bottom: 20px; position: relative; }
+
+        header { background-color: var(--primary-color); color: white; padding: 15px; text-align: center; }
+
+        /* 模式切換 */
+        .mode-switch { display: flex; background: #eee; padding: 5px; border-radius: 10px; margin: 15px 20px 0; }
+        .mode-btn { flex: 1; padding: 12px; border: none; background: transparent; cursor: pointer; font-weight: bold; text-align: center; color: #666; border-radius: 8px; transition: 0.3s; }
+        .mode-btn.active { background: #fff; color: var(--primary-color); box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+
+        /* 地圖區域 */
+        #map-container { position: relative; height: 500px; margin-top: 15px; }
+        #map { height: 100%; width: 100%; z-index: 1; }
+
+        /* 導航選擇面板 */
+        #nav-choice-panel {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(255,255,255,0.95); z-index: 2000;
+            display: none; flex-direction: column; justify-content: center; align-items: center; gap: 20px;
+        }
+        .choice-btn {
+            width: 85%; max-width: 350px; padding: 20px; border: 2px solid #ddd; border-radius: 15px;
+            background: white; cursor: pointer; text-align: left; transition: 0.2s; display: flex; align-items: center; gap: 15px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.05);
+        }
+        .choice-btn:hover { transform: translateY(-3px); box-shadow: 0 6px 15px rgba(0,0,0,0.1); border-color: var(--primary-color); }
+        .choice-icon { font-size: 2rem; color: var(--primary-color); width: 50px; text-align: center; }
+        
+        /* Google Maps 專用按鈕樣式 */
+        .google-nav-btn {
+            border-color: #4285F4; background: #f8fbff;
+        }
+        .google-icon { color: #EA4335; } /* Google Red */
+
+        /* 自由模式控制 */
+        #free-map-controls { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); width: 90%; max-width: 400px; z-index: 1000; display: none; background: white; padding: 10px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.2); }
+
+        /* Leaflet 覆蓋 */
+        .leaflet-routing-container { background-color: white; padding: 10px; margin-right: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.2); border-radius: 8px; max-height: 300px; overflow-y: auto; font-size: 0.9rem; width: 280px; }
+        .picking-mode #map { border: 4px solid #ea4335; cursor: crosshair !important; }
+        #pick-alert { position: absolute; top: 50px; left: 50%; transform: translateX(-50%); background: rgba(234, 67, 53, 0.9); color: white; padding: 5px 15px; border-radius: 20px; z-index: 1000; font-weight: bold; display: none; pointer-events: none; }
+
+        /* 一般元件 */
+        .section { padding: 20px; border-bottom: 1px solid #eee; }
+        .form-group { margin-bottom: 15px; }
+        label { display: block; margin-bottom: 5px; font-weight: bold; font-size: 0.9rem; }
+        input[type="text"], select { width: 100%; padding: 12px; border: 1px solid #ddd; border-radius: 8px; box-sizing: border-box; background: white; font-size: 1rem; }
+        button.action-btn { width: 100%; padding: 12px; border: none; border-radius: 8px; font-size: 1rem; cursor: pointer; margin-top: 5px; }
+        
+        .location-input-group { display: flex; gap: 8px; }
+        .icon-btn { width: 50px; display: flex; justify-content: center; align-items: center; font-size: 1.2rem; cursor: pointer; border: none; border-radius: 8px; color: white; }
+        .gps-btn { background: var(--success-color); }
+        .map-pick-btn { background: #ea4335; }
+        .recommend-btn { background: #8e44ad; }
+
+        /* 列表 */
+        #itinerary-list { list-style: none; padding: 0; }
+        .route-item { background: #fff; border: 1px solid #eee; margin-bottom: 10px; padding: 10px 15px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
+        .route-item.visited { background: #f1f3f4; color: #999; }
+
+        .loading-overlay { position: fixed; top:0; left:0; width:100%; height:100%; background: rgba(255,255,255,0.9); display: none; flex-direction: column; justify-content: center; align-items: center; z-index: 9999; }
+        
+        .exit-nav-btn { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); background: #ea4335; color: white; padding: 10px 20px; border-radius: 20px; border: none; font-weight: bold; box-shadow: 0 4px 10px rgba(0,0,0,0.3); z-index: 1000; cursor: pointer; display: none; }
+
+        /* Modal */
+        #recommendation-modal { display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);justify-content:center;align-items:center;z-index:10000; }
+        .modal-content { background:white;width:90%;max-width:400px;border-radius:12px;overflow:hidden; }
+        .modal-body { padding:10px;max-height:60vh;overflow-y:auto; }
+        .rec-item { padding:12px;border-bottom:1px solid #eee;cursor:pointer; }
+    </style>
+</head>
+<body>
+
+<div class="loading-overlay" id="loading">
+    <div style="font-size: 2rem;">⏳</div><div>處理中...</div>
+</div>
+
+<div id="recommendation-modal">
+    <div class="modal-content">
+        <div style="background:#8e44ad;color:white;padding:15px;display:flex;justify-content:space-between;"><h3>選擇地點</h3><button onclick="closeModal()" style="background:none;border:none;color:white;font-size:1.5rem;">×</button></div>
+        <div class="modal-body" id="rec-list-container"></div>
+    </div>
+</div>
+
+<div class="container">
+    <header>
+        <h1>Smart Travel 雙模導航</h1>
+    </header>
+
+    <div class="mode-switch">
+        <div class="mode-btn active" id="tab-plan" onclick="switchMainMode('plan')">📝 行程規劃</div>
+        <div class="mode-btn" id="tab-nav" onclick="switchMainMode('nav')">🚀 導航模式</div>
+    </div>
+
+    <div id="map-container">
+        <div id="map"></div>
+        <div id="pick-alert">👇 請點擊地圖選擇位置</div>
+        
+        <div id="nav-choice-panel">
+            <h2 style="color:#333;">選擇導航方式</h2>
+            
+            <div class="choice-btn google-nav-btn" onclick="startGoogleMapsNav()">
+                <div class="choice-icon google-icon"><i class="fa-brands fa-google"></i></div>
+                <div><h3>開啟 Google Maps 導航</h3><p>跳轉至 App，支援語音與即時路況。</p></div>
+            </div>
+
+            <div class="choice-btn" onclick="startRouteNavigation()">
+                <div class="choice-icon"><i class="fa-solid fa-route"></i></div>
+                <div><h3>使用內建導航</h3><p>不跳出 App，依據規劃路線行駛。</p></div>
+            </div>
+
+            <div class="choice-btn" onclick="startFreeMapMode()">
+                <div class="choice-icon"><i class="fa-solid fa-map-location-dot"></i></div>
+                <div><h3>自由地圖模式</h3><p>點擊地圖任意處直接導航。</p></div>
+            </div>
+        </div>
+
+        <div id="free-map-controls">
+            <div class="location-input-group">
+                <input type="text" id="free-search" placeholder="搜尋地點 (例如: 加油站)">
+                <button class="icon-btn gps-btn" onclick="searchFreeMap()"><i class="fa-solid fa-magnifying-glass"></i></button>
+            </div>
+            <div style="text-align:center; font-size:0.8rem; color:#666; margin-top:5px;">👆 點擊地圖任意處可直接導航</div>
+        </div>
+
+        <button id="exit-nav-btn" class="exit-nav-btn" onclick="exitNavigation()">
+            <i class="fa-solid fa-right-from-bracket"></i> 結束導航
+        </button>
+    </div>
+
+    <div id="plan-panel">
+        <div class="section">
+            <h2>📍 編輯行程</h2>
+            
+            <div class="form-group" style="background: #e0f7fa; padding: 10px; border-radius: 8px; border: 1px solid #b2dfdb;">
+                <label style="color: #00695c;">🚦 交通方式</label>
+                <select id="transport-mode">
+                    <option value="driving">🚗 開車 (Driving)</option>
+                    <option value="motorcycle">🛵 機車 (Motorcycle)</option>
+                    <option value="transit">🚌 大眾運輸 (Transit)</option>
+                    <option value="walking">🚶 步行 (Walking)</option>
+                    <option value="bicycling">🚲 單車 (Bicycling)</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label>新增地點</label>
+                <div class="location-input-group">
+                    <input type="text" id="new-spot" placeholder="輸入關鍵字">
+                    <button class="icon-btn recommend-btn" onclick="searchAndShowRecommendations()" title="智慧推薦"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
+                    <button class="icon-btn gps-btn" onclick="fillGPSInput()"><i class="fa-solid fa-crosshairs"></i></button>
+                    <button class="icon-btn map-pick-btn" onclick="activateMapPicker('new-spot')"><i class="fa-solid fa-map-location-dot"></i></button>
+                </div>
+                <div style="display:flex; gap:10px; margin-top:5px;">
+                    <button class="action-btn" style="background-color:#fbbc05; color:#333;" onclick="addNewSpot(true)">加入並最佳化</button>
+                    <button class="action-btn" style="background-color:#fff; color:#333; border:1px solid #ccc;" onclick="addNewSpot(false)">加入到最後</button>
+                </div>
+            </div>
+        </div>
+        <div class="section">
+            <ul id="itinerary-list"></ul>
+        </div>
+    </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js"></script>
+
+<script>
+    // --- 1. 初始化 ---
+    var map = L.map('map').setView([23.5, 121], 7);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
+
+    var routeObjects = []; 
+    var routingControl = null; 
+    var markersLayer = L.layerGroup().addTo(map);
+    var userLocationMarker = null;
+    var activeInputId = null;
+    var isFreeMapMode = false;
+
+    // --- 2. 簡潔名稱工具 ---
+    function getCleanName(name) {
+        if(!name) return "選取位置";
+        return name.split(',')[0].trim();
+    }
+
+    // --- 3. 模式切換 ---
+    function switchMainMode(mode) {
+        document.getElementById('tab-plan').classList.toggle('active', mode === 'plan');
+        document.getElementById('tab-nav').classList.toggle('active', mode === 'nav');
+        document.getElementById('plan-panel').style.display = mode === 'plan' ? 'block' : 'none';
+
+        if (mode === 'nav') {
+            document.getElementById('nav-choice-panel').style.display = 'flex';
+            document.getElementById('free-map-controls').style.display = 'none';
+            document.getElementById('exit-nav-btn').style.display = 'none';
+            markersLayer.clearLayers();
+            if (routingControl) { map.removeControl(routingControl); routingControl = null; }
+        } else {
+            exitNavigation();
+        }
+    }
+
+    function exitNavigation() {
+        isFreeMapMode = false;
+        document.getElementById('nav-choice-panel').style.display = 'none';
+        document.getElementById('free-map-controls').style.display = 'none';
+        document.getElementById('exit-nav-btn').style.display = 'none';
+        
+        if (routingControl) { map.removeControl(routingControl); routingControl = null; }
+        
+        document.getElementById('tab-plan').classList.add('active');
+        document.getElementById('tab-nav').classList.remove('active');
+        document.getElementById('plan-panel').style.display = 'block';
+        updateMapMarkers();
+    }
+
+    // --- 4. 核心功能: 啟動 Google Maps 導航 ---
+    function startGoogleMapsNav() {
+        // 1. 取得需要導航的路段 (濾掉已去過的)
+        let activeRoute = getActiveRoute();
+        
+        if (activeRoute.length < 2) {
+            alert("剩餘行程不足 2 個地點，無法導航！");
+            return;
+        }
+
+        // 2. 準備參數
+        // 使用座標 (lat,lon) 最準確
+        let origin = `${activeRoute[0].lat},${activeRoute[0].lon}`;
+        let destination = `${activeRoute[activeRoute.length-1].lat},${activeRoute[activeRoute.length-1].lon}`;
+        
+        // 中途點 (Waypoints)
+        let waypoints = "";
+        if (activeRoute.length > 2) {
+            let midPoints = activeRoute.slice(1, -1);
+            waypoints = midPoints.map(p => `${p.lat},${p.lon}`).join('|');
+        }
+
+        // 交通方式
+        let mode = document.getElementById('transport-mode').value;
+
+        // 3. 組合 URL (Google Maps Universal URL)
+        let url = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}&travelmode=${mode}`;
+        
+        if (waypoints) {
+            url += `&waypoints=${waypoints}`;
+        }
+
+        // 4. 開啟
+        window.open(url, '_blank');
+    }
+
+    // --- 5. 導航模式 A: 內建導航 ---
+    function startRouteNavigation() {
+        if (routeObjects.length < 2) { alert("請先加入至少 2 個地點！"); return; }
+        document.getElementById('nav-choice-panel').style.display = 'none';
+        document.getElementById('exit-nav-btn').style.display = 'block';
+        
+        let activeRoute = getActiveRoute();
+        let waypoints = activeRoute.map(loc => L.latLng(loc.lat, loc.lon));
+
+        routingControl = L.Routing.control({
+            waypoints: waypoints,
+            routeWhileDragging: false, showAlternatives: false,
+            lineOptions: { styles: [{color: '#4285F4', opacity: 0.7, weight: 6}] },
+            createMarker: function(i, wp) { return L.marker(wp.latLng).bindPopup(activeRoute[i].name); }
+        }).addTo(map);
+    }
+
+    function getActiveRoute() {
+        let lastVisited = -1;
+        for(let i=routeObjects.length-1; i>=0; i--) { if(routeObjects[i].visited){lastVisited=i;break;} }
+        if(lastVisited === -1) return routeObjects;
+        if(lastVisited === routeObjects.length-1) return [routeObjects[routeObjects.length-1]];
+        return routeObjects.slice(lastVisited);
+    }
+
+    // --- 6. 導航模式 B: 自由地圖 ---
+    function startFreeMapMode() {
+        isFreeMapMode = true;
+        document.getElementById('nav-choice-panel').style.display = 'none';
+        document.getElementById('free-map-controls').style.display = 'block';
+        document.getElementById('exit-nav-btn').style.display = 'block';
+        if(navigator.geolocation) {
+            navigator.geolocation.getCurrentPosition(pos => {
+                const lat = pos.coords.latitude; const lng = pos.coords.longitude;
+                if(userLocationMarker) map.removeLayer(userLocationMarker);
+                userLocationMarker = L.circleMarker([lat, lng], {radius:8, fillColor:'blue', color:'white', fillOpacity:1}).addTo(map);
+                map.setView([lat, lng], 15);
+            });
+        }
+    }
+
+    map.on('click', async function(e) {
+        if (!isFreeMapMode || activeInputId) return;
+        const lat = e.latlng.lat; const lng = e.latlng.lng;
+        const popup = L.popup().setLatLng(e.latlng).setContent("讀取中...").openOn(map);
+        const name = await getAddressFromCoords(lat, lng);
+        const cleanName = getCleanName(name);
+        
+        popup.setContent(`
+            <div style="text-align:center;">
+                <b style="font-size:1.1rem;">${cleanName}</b><br><small>${name}</small><br>
+                <button onclick="navigateFromCurrent(${lat}, ${lng}, '${cleanName}')" 
+                    style="background:#4285F4; color:white; border:none; padding:5px 10px; border-radius:5px; margin-top:5px; cursor:pointer;">
+                    🚗 內建導航到這裡
+                </button>
+                <button onclick="openGoogleMapSingle(${lat}, ${lng})" 
+                    style="background:#fff; border:1px solid #ddd; padding:5px 10px; border-radius:5px; margin-top:5px; cursor:pointer; color:#333;">
+                    <i class="fa-brands fa-google"></i> Google Maps
+                </button>
+            </div>
+        `);
+    });
+
+    function navigateFromCurrent(destLat, destLng, destName) {
+        if(!navigator.geolocation) return alert("需要 GPS");
+        navigator.geolocation.getCurrentPosition(pos => {
+            if (routingControl) map.removeControl(routingControl);
+            routingControl = L.Routing.control({
+                waypoints: [L.latLng(pos.coords.latitude, pos.coords.longitude), L.latLng(destLat, destLng)],
+                routeWhileDragging: false,
+                createMarker: function(i, wp) { return L.marker(wp.latLng).bindPopup(i===0?"您的位置":destName); }
+            }).addTo(map);
+            map.closePopup();
+        });
+    }
+
+    function openGoogleMapSingle(lat, lng) {
+        let url = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
+        window.open(url, '_blank');
+    }
+
+    // --- 7. 其他共用功能 ---
+    function updateMapMarkers() {
+        markersLayer.clearLayers();
+        let latLngs = [];
+        routeObjects.forEach((loc, i) => {
+            let pt = [loc.lat, loc.lon]; latLngs.push(pt);
+            let color = loc.visited ? '#9aa0a6' : '#4285F4';
+            let iconHtml = `<div style="background-color:${color}; width:24px; height:24px; border-radius:50%; color:white; display:flex; justify-content:center; align-items:center; border:2px solid white; font-weight:bold;">${i+1}</div>`;
+            L.marker(pt, { icon: L.divIcon({ className: '', html: iconHtml }) }).addTo(markersLayer).bindPopup(`<b>${i+1}. ${loc.name}</b>`);
+        });
+        if(latLngs.length) map.fitBounds(L.latLngBounds(latLngs), {padding:[50,50]});
+        renderList();
+    }
+
+    function renderList() {
+        const list = document.getElementById('itinerary-list'); list.innerHTML="";
+        routeObjects.forEach((loc, i) => {
+            const li = document.createElement('li'); li.className = `route-item ${loc.visited?'visited':''}`;
+            li.innerHTML = `
+                <div><b>${i+1}. ${loc.name}</b> ${loc.visited?'(已抵達)':''}</div>
+                <div>
+                    ${!loc.visited ? `<button onclick="markVisited(${i})" style="border:none;background:#34A853;color:white;padding:5px;border-radius:5px;cursor:pointer;">抵達</button>`:''}
+                    <button onclick="removeSpot(${i})" style="border:none;background:#ea4335;color:white;padding:5px;border-radius:5px;cursor:pointer;margin-left:5px;">刪除</button>
+                </div>`;
+            list.appendChild(li);
+        });
+    }
+
+    // API Tools
+    async function getCoordinates(q) { try { const r=await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&limit=1`); const d=await r.json(); return d.length?{lat:parseFloat(d[0].lat),lon:parseFloat(d[0].lon),name:getCleanName(d[0].display_name)}:null; } catch{return null;} }
+    async function getAddressFromCoords(lat,lng){ try{const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18`);const d=await r.json();return d.display_name;}catch{return "未知地點";} }
+    function fillGPSInput() {
+        const i=document.getElementById('new-spot'); i.value="定位中...";
+        navigator.geolocation.getCurrentPosition(async p=>{ const a=await getAddressFromCoords(p.coords.latitude,p.coords.longitude); i.value=getCleanName(a); }, ()=>{i.value="";alert("定位失敗");});
+    }
+    function activateMapPicker(id){ activeInputId=id; document.getElementById('map').scrollIntoView(); document.getElementById('pick-alert').style.display='block'; document.getElementById('map-container').classList.add('picking-mode'); }
+    map.on('click', async e => {
+        if(!activeInputId || isFreeMapMode) return;
+        const i=document.getElementById(activeInputId); i.value="讀取中...";
+        document.getElementById('pick-alert').style.display='none'; document.getElementById('map-container').classList.remove('picking-mode');
+        const a=await getAddressFromCoords(e.latlng.lat,e.latlng.lng);
+        i.value=getCleanName(a); activeInputId=null;
+    });
+
+    async function searchAndShowRecommendations() {
+        const q=document.getElementById('new-spot').value; if(!q)return alert("請輸入");
+        document.getElementById('loading').style.display='flex';
+        navigator.geolocation.getCurrentPosition(async p=>{
+            const lat=p.coords.latitude,lon=p.coords.longitude;
+            const r=await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&viewbox=${lon-0.05},${lat+0.05},${lon+0.05},${lat-0.05}&bounded=1&limit=5`);
+            const d=await r.json();
+            const c=document.getElementById('rec-list-container'); c.innerHTML="";
+            d.forEach(x=>{
+                const div=document.createElement('div'); div.className='rec-item';
+                div.innerHTML=`<b>${getCleanName(x.display_name)}</b><br><small>${x.display_name}</small>`;
+                div.onclick=()=>{ addNewSpotFromObj({lat:parseFloat(x.lat),lon:parseFloat(x.lon),name:getCleanName(x.display_name)}); closeModal(); };
+                c.appendChild(div);
+            });
+            document.getElementById('recommendation-modal').style.display='flex';
+            document.getElementById('loading').style.display='none';
+        });
+    }
+    async function addNewSpot(opt){
+        const v=document.getElementById('new-spot').value; if(!v)return;
+        const c=await getCoordinates(v);
+        if(c) addNewSpotFromObj(c, opt); else alert("找不到");
+    }
+    function addNewSpotFromObj(c, opt){
+        c.visited=false; routeObjects.push(c);
+        if(opt) routeObjects=optimizeRoute(routeObjects);
+        updateMapMarkers(); document.getElementById('new-spot').value="";
+    }
+    function optimizeRoute(l){
+        let v=l.filter(x=>x.visited), u=l.filter(x=>!x.visited);
+        if(!u.length)return v;
+        let start=v.length?v[v.length-1]:u[0], res=v.length?[...v]:[u[0]], rem=v.length?u:u.slice(1);
+        let curr=start;
+        while(rem.length){
+            let idx=0,min=Infinity;
+            rem.forEach((p,i)=>{ let d=Math.sqrt(Math.pow(p.lat-curr.lat,2)+Math.pow(p.lon-curr.lon,2)); if(d<min){min=d;idx=i;} });
+            curr=rem[idx]; res.push(curr); rem.splice(idx,1);
+        }
+        return res;
+    }
+    function markVisited(i){ routeObjects[i].visited=true; updateMapMarkers(); }
+    function removeSpot(i){ routeObjects.splice(i,1); updateMapMarkers(); }
+    function closeModal(){ document.getElementById('recommendation-modal').style.display = 'none'; }
+    function searchFreeMap() {
+        const q = document.getElementById('free-search').value;
+        if(!q) return;
+        getCoordinates(q).then(coord => {
+            if(coord) { map.setView([coord.lat, coord.lon], 16); navigateFromCurrent(coord.lat, coord.lon, coord.name); }
+            else alert("找不到");
+        });
+    }
+</script>
+
+</body>
+</html>
